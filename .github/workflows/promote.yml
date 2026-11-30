@@ -1,0 +1,47 @@
+name: Promote dev to prod
+
+# Run manually from the Actions tab. It opens a pull request that copies the image tags
+# currently running in dev into prod. Reviewing and merging that pull request is the release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kustomize
+        run: |
+          curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz | tar xz
+          sudo mv kustomize /usr/local/bin/
+      - name: Copy the dev image tags into prod
+        id: tags
+        run: |
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          DEV=apps/campusbites/overlays/dev/kustomization.yaml
+          BACKEND_TAG=$(grep -A1 'campusbites-backend' "$DEV" | grep newTag | awk '{print $2}')
+          FRONTEND_TAG=$(grep -A1 'campusbites-frontend' "$DEV" | grep newTag | awk '{print $2}')
+          echo "Dev runs backend=$BACKEND_TAG frontend=$FRONTEND_TAG"
+          cd apps/campusbites/overlays/prod
+          kustomize edit set image "ghcr.io/${OWNER}/campusbites-backend:${BACKEND_TAG}"
+          kustomize edit set image "ghcr.io/${OWNER}/campusbites-frontend:${FRONTEND_TAG}"
+          echo "tag=${BACKEND_TAG}" >> "$GITHUB_OUTPUT"
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tags.outputs.tag }}
+        run: |
+          if git diff --quiet; then echo "Prod already matches dev, nothing to promote"; exit 0; fi
+          BRANCH="promote-${TAG}-${GITHUB_RUN_NUMBER}"
+          git config user.name "campusbites-ci"
+          git config user.email "ci@campusbites.local"
+          git checkout -b "$BRANCH"
+          git commit -am "Promote ${TAG} to prod"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "Promote ${TAG} to prod" \
+            --body "Copies the image tags currently running in dev into prod. Review, then merge to deploy."

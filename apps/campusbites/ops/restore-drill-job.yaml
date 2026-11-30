@@ -1,0 +1,68 @@
+# Restore drill. Proves a backup is usable WITHOUT touching live data: it restores the newest dump into a
+# scratch database called campusbites_restore and prints row counts.
+# Run it by hand:  kubectl -n campusbites-dev apply -f apps/campusbites/ops/restore-drill-job.yaml
+#                  kubectl -n campusbites-dev logs -f job/postgres-restore-drill
+# Clean up:        kubectl -n campusbites-dev delete job postgres-restore-drill
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-restore-drill
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: postgres-restore-drill
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: restore
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              LATEST=$(ls -1t /pgvolume/backups/campusbites-*.sql.gz | head -n 1)
+              echo "Restoring $LATEST into the scratch database campusbites_restore"
+              psql -h postgres -U campusbites -d postgres -q -c 'DROP DATABASE IF EXISTS campusbites_restore;'
+              psql -h postgres -U campusbites -d postgres -q -c 'CREATE DATABASE campusbites_restore;'
+              gunzip -c "$LATEST" | psql -h postgres -U campusbites -d campusbites_restore -q -v ON_ERROR_STOP=1 > /dev/null
+              psql -h postgres -U campusbites -d campusbites_restore -c 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM menu_items) AS menu_items, (SELECT COUNT(*) FROM orders) AS orders;'
+              echo "Restore drill finished. The live database was not touched."
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: campusbites-secrets
+                  key: POSTGRES_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          volumeMounts:
+            - name: pgvolume
+              mountPath: /pgvolume
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: pgvolume
+          persistentVolumeClaim:
+            claimName: data-postgres-0
+        - name: tmp
+          emptyDir: {}

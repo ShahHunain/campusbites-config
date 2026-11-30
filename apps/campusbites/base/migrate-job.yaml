@@ -1,0 +1,68 @@
+# Wave 1: runs after the database is healthy and before the new backend starts.
+# It applies database migrations and seeds demo data (both are safe to repeat).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: campusbites-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        app: campusbites-migrate
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/shahhunain/campusbites-backend
+          command:
+            - sh
+            - -c
+            - node node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations && node scripts/seed.js
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: campusbites-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgres://campusbites:$(POSTGRES_PASSWORD)@postgres:5432/campusbites
+            - name: SEED_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: campusbites-secrets
+                  key: SEED_ADMIN_PASSWORD
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - configMapRef:
+                name: campusbites-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

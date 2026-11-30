@@ -1,0 +1,74 @@
+# Daily database backup (02:00). The dump is written next to the database files, in /backups on the same volume.
+# That protects against mistakes (a dropped table, a bad migration). It does NOT protect against losing the disk:
+# for that, copy the files off the server (see docs/INFRASTRUCTURE.md).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: postgres:16-alpine
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  mkdir -p /pgvolume/backups
+                  FILE="/pgvolume/backups/campusbites-$(date +%Y%m%d-%H%M%S).sql"
+                  pg_dump -h postgres -U campusbites -d campusbites -f "$FILE"
+                  gzip "$FILE"
+                  find /pgvolume/backups -name 'campusbites-*.sql.gz' -mtime +7 -delete
+                  echo "Backups now on disk:"
+                  ls -lh /pgvolume/backups
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: campusbites-secrets
+                      key: POSTGRES_PASSWORD
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 300m
+                  memory: 256Mi
+              volumeMounts:
+                - name: pgvolume
+                  mountPath: /pgvolume
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: pgvolume
+              persistentVolumeClaim:
+                claimName: data-postgres-0 # created by the database StatefulSet
+            - name: tmp
+              emptyDir: {}
