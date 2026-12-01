@@ -2,37 +2,36 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: campusbites-dev
 resources:
-  - ../../base
+- ../../base
 labels:
-  - pairs:
-      app.kubernetes.io/part-of: campusbites
-      environment: dev
-    includeSelectors: false
-    includeTemplates: true
+- includeTemplates: true
+  pairs:
+    app.kubernetes.io/part-of: campusbites
+    environment: dev
 # CI updates these tags automatically after every successful build on main
 images:
-  - name: ghcr.io/shahhunain/campusbites-backend
-    newTag: bootstrap
-  - name: ghcr.io/shahhunain/campusbites-frontend
-    newTag: bootstrap
+- name: ghcr.io/shahhunain/campusbites-backend
+  newTag: 49e4ecc
+- name: ghcr.io/shahhunain/campusbites-frontend
+  newTag: 49e4ecc
 # Change this number in Git to scale the backend (demo scenario)
 replicas:
-  - name: backend
-    count: 1
+- count: 1
+  name: backend
 configMapGenerator:
-  - name: campusbites-config
-    literals:
-      - APP_ENV=dev
-      - SEED_DEMO_USERS=true
-      - COOKIE_SECURE=false
-      - TRUST_PROXY=2
-      - LOG_LEVEL=info
-      - CORS_ORIGIN=http://dev.13.239.160.62.sslip.io
+- literals:
+  - APP_ENV=dev
+  - SEED_DEMO_USERS=true
+  - COOKIE_SECURE=false
+  - TRUST_PROXY=2
+  - LOG_LEVEL=info
+  - CORS_ORIGIN=http://dev.13.239.160.62.sslip.io
+  name: campusbites-config
 patches:
-  - target:
-      kind: Ingress
-      name: campusbites
-    patch: |-
-      - op: replace
-        path: /spec/rules/0/host
-        value: dev.13.239.160.62.sslip.io
+- patch: |-
+    - op: replace
+      path: /spec/rules/0/host
+      value: dev.13.239.160.62.sslip.io
+  target:
+    kind: Ingress
+    name: campusbites
