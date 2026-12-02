@@ -9,7 +9,10 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  backoffLimit: 5
+  backoffLimit: 3
+  # If the job cannot finish in 4 minutes (for example the image cannot be pulled), it FAILS, so the sync ends
+  # with a clear error instead of waiting for ever. The next change in Git then starts a fresh sync.
+  activeDeadlineSeconds: 240
   template:
     metadata:
       labels:
