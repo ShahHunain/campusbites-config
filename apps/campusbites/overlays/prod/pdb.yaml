@@ -3,6 +3,8 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: backend
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   minAvailable: 1
   selector:
@@ -13,6 +15,8 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: frontend
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   minAvailable: 1
   selector:
