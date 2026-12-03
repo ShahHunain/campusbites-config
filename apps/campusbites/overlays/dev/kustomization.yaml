@@ -11,9 +11,9 @@ labels:
 # CI updates these tags automatically after every successful build on main
 images:
 - name: ghcr.io/shahhunain/campusbites-backend
-  newTag: 49e4ecc
+  newTag: a218bd8
 - name: ghcr.io/shahhunain/campusbites-frontend
-  newTag: 49e4ecc
+  newTag: a218bd8
 # Change this number in Git to scale the backend (demo scenario 4)
 replicas:
 - count: 1
@@ -27,6 +27,7 @@ configMapGenerator:
   - LOG_LEVEL=info
   - CORS_ORIGIN=http://dev.13.239.160.62.sslip.io
   name: campusbites-config
+# Dev is for quick testing: smaller resource requests so it leaves room for prod and monitoring
 patches:
 - patch: |-
     - op: replace
@@ -35,5 +36,4 @@ patches:
   target:
     kind: Ingress
     name: campusbites
-# Dev is for quick testing: smaller resource requests so it leaves room for prod and monitoring
 - path: resources-dev.yaml
