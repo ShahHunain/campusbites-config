@@ -44,7 +44,12 @@ jobs:
           helm repo add traefik https://traefik.github.io/charts
           helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
           helm install traefik traefik/traefik --version "$TRAEFIK_CHART" -n kube-system \
-            --set service.spec.type=NodePort --set ports.web.nodePort=30080 --set ingressClass.isDefaultClass=true --wait --timeout 5m
+            --set service.spec.type=NodePort --set ports.web.nodePort=30080 --set ingressClass.isDefaultClass=true \
+            --set providers.kubernetesIngress.publishedService.enabled=false \
+            --set providers.kubernetesIngress.ingressEndpoint.ip=127.0.0.1 --wait --timeout 5m
+          # A NodePort Service has no load-balancer address to copy, so Traefik is told to write 127.0.0.1 into the
+          # status of every Ingress (k3s does the same with its LoadBalancer). Argo CD calls an Ingress Healthy
+          # only once that address is there.
           helm install metrics-server metrics-server/metrics-server --version "$METRICS_SERVER_CHART" -n kube-system \
             --set 'args={--kubelet-insecure-tls}' --wait --timeout 5m
           echo "127.0.0.1 dev.127.0.0.1.sslip.io app.127.0.0.1.sslip.io grafana.127.0.0.1.sslip.io" | sudo tee -a /etc/hosts
