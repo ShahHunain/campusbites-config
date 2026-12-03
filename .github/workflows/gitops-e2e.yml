@@ -9,7 +9,7 @@ name: GitOps end-to-end test
 # Nothing here touches the AWS cluster. Runs on every pull request and on demand.
 on:
   pull_request:
-  workflow_dispatch:
+  workflow_dispatch: # also started by promote.yml on the promotion branch
 
 permissions:
   contents: read

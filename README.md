@@ -38,14 +38,16 @@ disruption budgets (4). Argo CD waits for each wave to be healthy before startin
 1. A change is merged in the app repo. CI tests, scans and builds the images, pushes them to GHCR with the commit SHA as tag,
    then commits that tag to `overlays/dev/kustomization.yaml`.
 2. Argo CD sees the commit and syncs `campusbites-dev` within about 3 minutes (or at once with **Refresh**).
-3. To release to prod, run the **Promote dev to prod** workflow in the app repo. It opens a pull request here that copies the
-   dev tag into `overlays/prod/kustomization.yaml`. A reviewer approves, merging it is the deployment.
+3. To release to prod, run the **Promote dev to prod** workflow of this repo (Actions tab). It checks that the images exist,
+   opens a pull request that copies the dev tag into `overlays/prod/kustomization.yaml`, and starts both checks below on it.
+   A code owner approves, merging it is the deployment.
 
-## Checks on every pull request
+## Workflows
 
 | Workflow | What it proves |
 |---|---|
 | `validate.yml` | Every Kustomize target builds and every object is valid for Kubernetes 1.36, Argo CD and Prometheus CRDs included. Dashboards are valid JSON, no image is untagged. |
+| `promote.yml` | Not a check: run by hand. Opens the dev-to-prod pull request (as `github-actions[bot]`, so a code owner can approve it). |
 | `gitops-e2e.yml` | A throwaway kind cluster on the GitHub runner installs Argo CD v3.5.9, deploys **this branch** (dev, prod, monitoring), then runs the smoke tests, a self-healing test and the monitoring checks. Nothing touches the AWS server. |
 
 ## Rollback
