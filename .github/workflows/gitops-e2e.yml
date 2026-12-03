@@ -44,7 +44,7 @@ jobs:
           helm repo add traefik https://traefik.github.io/charts
           helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
           helm install traefik traefik/traefik --version "$TRAEFIK_CHART" -n kube-system \
-            --set service.type=NodePort --set ports.web.nodePort=30080 --set ingressClass.isDefaultClass=true --wait --timeout 5m
+            --set service.spec.type=NodePort --set ports.web.nodePort=30080 --set ingressClass.isDefaultClass=true --wait --timeout 5m
           helm install metrics-server metrics-server/metrics-server --version "$METRICS_SERVER_CHART" -n kube-system \
             --set 'args={--kubelet-insecure-tls}' --wait --timeout 5m
           echo "127.0.0.1 dev.127.0.0.1.sslip.io app.127.0.0.1.sslip.io grafana.127.0.0.1.sslip.io" | sudo tee -a /etc/hosts
@@ -97,12 +97,12 @@ jobs:
       - name: Summary
         if: always()
         run: |
+          set +e   # a summary must never fail the job (the cluster may not have Argo CD yet)
           {
             echo "### GitOps end-to-end test for \`${REVISION}\`"
             echo '```'
             kubectl -n argocd get applications.argoproj.io -o custom-columns=APP:.metadata.name,SYNC:.status.sync.status,HEALTH:.status.health.status,REVISION:.status.sync.revision 2>&1
             echo
-            kubectl get pods -n campusbites-dev -n campusbites-prod 2>&1 | head -5
             kubectl get pods -A --no-headers 2>&1 | awk '{print $1}' | sort | uniq -c
             echo
             kubectl top pods -A --sort-by=memory 2>&1 | head -15
