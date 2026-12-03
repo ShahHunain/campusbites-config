@@ -1,5 +1,6 @@
 # Default deny for incoming traffic, then allow only the paths the app needs:
 #   internet -> ingress controller -> frontend -> backend -> postgres
+#   monitoring (Prometheus) -> backend /metrics and postgres-exporter
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -27,7 +28,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              kubernetes.io/metadata.name: kube-system   # Traefik runs here (k3s and the local kind setup)
       ports:
         - port: 8080
 ---
@@ -57,6 +58,26 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: allow-monitoring-to-postgres-exporter
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 9187
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: allow-backend-to-postgres
   annotations:
     argocd.argoproj.io/sync-wave: "0"
@@ -72,6 +93,6 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: ["backend", "campusbites-migrate", "postgres-backup", "postgres-restore-drill"]
+                values: ["backend", "campusbites-migrate", "postgres-backup", "postgres-restore-drill", "postgres-exporter"]
       ports:
         - port: 5432

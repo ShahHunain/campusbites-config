@@ -1,0 +1,59 @@
+# LOCAL kind cluster copy of argocd/apps (see argocd/local/kustomization.yaml). Only the web addresses differ.
+# Argo CD projects: least-privilege boundaries for what each Application may deploy, and where.
+# Wave -1 so the projects exist before the Applications that use them.
+#
+#  campusbites : the application. Only this repo, only the two app namespaces, no cluster-wide objects.
+#  platform    : shared cluster services (monitoring). Needs cluster-wide objects (CRDs, RBAC) by nature.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: campusbites
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: CampusBites application environments (dev and prod)
+  sourceRepos:
+    - https://github.com/ShahHunain/campusbites-config.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: campusbites-dev
+    - server: https://kubernetes.default.svc
+      namespace: campusbites-prod
+  # No cluster-scoped resources at all (namespaces are created by the infrastructure bootstrap)
+  clusterResourceWhitelist: []
+  # Objects that should never come from the app repo
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: ServiceAccount
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  # Show (but never delete) things in the namespaces that are not in Git: visible drift
+  orphanedResources:
+    warn: true
+    ignore:
+      - kind: Secret
+        name: campusbites-secrets   # created by the Terraform bootstrap on purpose, never in Git
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  description: Shared platform services (Prometheus, Grafana)
+  sourceRepos:
+    - https://github.com/ShahHunain/campusbites-config.git
+    - https://prometheus-community.github.io/helm-charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: kube-system   # the chart adds scrape services next to the Kubernetes components
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

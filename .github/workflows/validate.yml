@@ -1,5 +1,7 @@
 name: Validate manifests
 
+# Fast checks on every change: does every Kustomize build work, and is every object valid
+# for Kubernetes 1.36 (including the Argo CD and Prometheus custom resources)?
 on:
   pull_request:
   push:
@@ -11,6 +13,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Install kustomize and kubeconform
@@ -18,9 +21,28 @@ jobs:
           curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz | tar xz
           curl -sL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz
           sudo mv kustomize kubeconform /usr/local/bin/
-      - name: Build and validate both environments
+      - name: Build and validate every Kustomize target
         run: |
-          for env in dev prod; do
-            echo "== $env =="
-            kustomize build apps/campusbites/overlays/$env | kubeconform -strict -summary -kubernetes-version 1.36.0 -
+          set -euo pipefail
+          CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          for dir in apps/campusbites/overlays/dev apps/campusbites/overlays/prod platform/monitoring argocd/local; do
+            echo "== $dir =="
+            kustomize build "$dir" | kubeconform -strict -summary -kubernetes-version 1.36.0 \
+              -schema-location default -schema-location "$CRDS" -
           done
+      - name: Validate the Argo CD objects for the AWS cluster
+        run: |
+          CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          kubeconform -strict -summary -kubernetes-version 1.36.0 -schema-location default -schema-location "$CRDS" argocd/apps/
+      - name: Dashboards are valid JSON
+        run: |
+          for f in platform/monitoring/dashboards/*.json; do python3 -m json.tool "$f" > /dev/null; echo "ok: $f"; done   # bash -e stops at the first invalid file
+      - name: No placeholder left and no image without a tag
+        run: |
+          if grep -rn '__SERVER_IP__' apps argocd platform; then echo "Run scripts/configure.sh first"; exit 1; fi
+          for env in dev prod; do
+            if kustomize build apps/campusbites/overlays/$env | grep -E '^\s+image: ' | grep -vE ':[A-Za-z0-9._-]+(\s|$)'; then
+              echo "An image in $env has no explicit tag"; exit 1
+            fi
+          done
+          echo "ok"

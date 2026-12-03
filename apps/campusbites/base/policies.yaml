@@ -1,0 +1,40 @@
+# Namespace guard rails (deployment policies), applied before anything else in the namespace.
+#  - LimitRange: every container gets sensible default requests/limits, even ones started by hand for debugging.
+#  - ResourceQuota: one environment cannot eat the whole server, and nobody can open the app to the internet
+#    with a NodePort or LoadBalancer service (traffic must go through the ingress).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: container-defaults
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        cpu: 200m
+        memory: 256Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: environment-budget
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.cpu: "6"
+    limits.memory: 6Gi
+    pods: "25"
+    persistentvolumeclaims: "3"
+    requests.storage: 20Gi
+    services.nodeports: "0"
+    services.loadbalancers: "0"

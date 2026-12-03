@@ -1,0 +1,123 @@
+name: GitOps end-to-end test
+
+# Proves a change to this repository really works BEFORE it reaches the real cluster:
+#   1. creates a throwaway Kubernetes cluster (kind) on the GitHub runner,
+#   2. installs the same Argo CD version as the AWS server,
+#   3. lets Argo CD deploy THIS branch (dev, prod and monitoring) exactly as it would in production,
+#   4. runs the smoke test, a self-healing test and monitoring checks,
+#   5. throws the cluster away.
+# Nothing here touches the AWS cluster. Runs on every pull request and on demand.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitops-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARGOCD_VERSION: v3.5.9        # same as campusbites-infra (AWS bootstrap)
+  TRAEFIK_CHART: 42.4.3         # k3s also uses Traefik as its ingress controller
+  METRICS_SERVER_CHART: 3.14.0
+  E2E_ADMIN_PASSWORD: E2eAdmin12345   # throwaway cluster only, never used anywhere else
+  REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  e2e:
+    name: Deploy this branch with Argo CD and test it
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a kind cluster (port 80 of the runner goes to the ingress controller)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: campusbites-e2e
+          config: scripts/e2e/kind-config.yaml
+
+      - name: Install the ingress controller (Traefik) and metrics-server, like k3s has them
+        run: |
+          helm repo add traefik https://traefik.github.io/charts
+          helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+          helm install traefik traefik/traefik --version "$TRAEFIK_CHART" -n kube-system \
+            --set service.type=NodePort --set ports.web.nodePort=30080 --set ingressClass.isDefaultClass=true --wait --timeout 5m
+          helm install metrics-server metrics-server/metrics-server --version "$METRICS_SERVER_CHART" -n kube-system \
+            --set 'args={--kubelet-insecure-tls}' --wait --timeout 5m
+          echo "127.0.0.1 dev.127.0.0.1.sslip.io app.127.0.0.1.sslip.io grafana.127.0.0.1.sslip.io" | sudo tee -a /etc/hosts
+
+      - name: Create namespaces and secrets the way the Terraform bootstrap does
+        run: bash scripts/e2e/bootstrap-namespaces.sh
+
+      - name: Install Argo CD ${{ env.ARGOCD_VERSION }}
+        run: |
+          kubectl create namespace argocd
+          kubectl apply -n argocd --server-side --force-conflicts \
+            -f "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+          kubectl -n argocd patch configmap argocd-cm --type merge \
+            -p '{"data":{"timeout.reconciliation":"30s","timeout.reconciliation.jitter":"5s"}}'
+          kubectl -n argocd rollout restart statefulset/argocd-application-controller
+          for r in deployment/argocd-repo-server deployment/argocd-server statefulset/argocd-application-controller; do
+            kubectl -n argocd rollout status "$r" --timeout=300s
+          done
+
+      - name: The AWS Argo CD objects are accepted by the real Argo CD API (server-side dry run)
+        run: kubectl apply --dry-run=server -f argocd/apps/
+
+      - name: Point a root application at this commit (${{ env.REVISION }})
+        run: |
+          REPO="https://github.com/${GITHUB_REPOSITORY}.git"
+          sed -e "s|__REPO__|$REPO|g" -e "s|__REVISION__|$REVISION|g" scripts/e2e/root-app.yaml | kubectl apply -f -
+
+      - name: Wait until dev, prod and monitoring are Synced and Healthy
+        run: bash scripts/e2e/wait-for-apps.sh 1200 root campusbites-dev campusbites-prod monitoring
+
+      - name: Smoke test dev (student, order, admin)
+        run: ADMIN_PASSWORD="$E2E_ADMIN_PASSWORD" bash scripts/smoke-test.sh http://dev.127.0.0.1.sslip.io
+
+      - name: Smoke test prod (read-only, prod has no demo accounts)
+        run: SMOKE_READONLY=1 bash scripts/smoke-test.sh http://app.127.0.0.1.sslip.io
+
+      - name: Pod security - every app pod runs under the "restricted" policy
+        run: |
+          for ns in campusbites-dev campusbites-prod; do
+            kubectl get ns "$ns" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}{"\n"}' | grep -qx restricted
+            echo "ok: $ns enforces the restricted pod security standard and all its pods were admitted"
+          done
+
+      - name: Self-healing - delete the backend by hand, Argo CD must bring it back
+        run: bash scripts/e2e/self-heal-test.sh
+
+      - name: Monitoring - Prometheus scrapes the app, the database and Argo CD; Grafana has the dashboards
+        run: bash scripts/e2e/monitoring-test.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### GitOps end-to-end test for \`${REVISION}\`"
+            echo '```'
+            kubectl -n argocd get applications.argoproj.io -o custom-columns=APP:.metadata.name,SYNC:.status.sync.status,HEALTH:.status.health.status,REVISION:.status.sync.revision 2>&1
+            echo
+            kubectl get pods -n campusbites-dev -n campusbites-prod 2>&1 | head -5
+            kubectl get pods -A --no-headers 2>&1 | awk '{print $1}' | sort | uniq -c
+            echo
+            kubectl top pods -A --sort-by=memory 2>&1 | head -15
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnostics (only when something failed)
+        if: failure()
+        run: |
+          kubectl -n argocd get applications.argoproj.io -o yaml | grep -A40 '^  status:' | head -200 || true
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          for ns in campusbites-dev campusbites-prod monitoring; do
+            for p in $(kubectl -n $ns get pods --no-headers | awk '$3!="Running" && $3!="Completed" {print $1}'); do
+              echo "---- $ns/$p"; kubectl -n $ns describe pod "$p" | tail -25; kubectl -n $ns logs "$p" --all-containers --tail=30 || true
+            done
+          done
+          kubectl -n argocd logs statefulset/argocd-application-controller --tail=80 || true

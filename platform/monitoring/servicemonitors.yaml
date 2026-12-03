@@ -1,0 +1,51 @@
+# What Prometheus scrapes, besides the Kubernetes metrics that come with the chart
+# (kubelet/cAdvisor for CPU and memory, kube-state-metrics for pods and deployments, node-exporter for the server).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: campusbites-backend
+spec:
+  namespaceSelector:
+    matchNames: [campusbites-dev, campusbites-prod]
+  selector:
+    matchLabels:
+      app: backend
+  targetLabels: [environment]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: campusbites-postgres
+spec:
+  namespaceSelector:
+    matchNames: [campusbites-dev, campusbites-prod]
+  selector:
+    matchLabels:
+      app: postgres-exporter
+  targetLabels: [environment]
+  endpoints:
+    - port: metrics
+      interval: 30s
+---
+# Argo CD's own metrics: sync status and health of every Application (GitOps dashboard)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argocd
+spec:
+  namespaceSelector:
+    matchNames: [argocd]
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [argocd-metrics, argocd-application-controller-metrics]   # plain manifests / Helm chart names
+  endpoints:
+    - port: metrics        # service port name in the official install.yaml (AWS server)
+      interval: 30s
+    - port: http-metrics   # service port name in the Argo CD Helm chart (local kind cluster)
+      interval: 30s

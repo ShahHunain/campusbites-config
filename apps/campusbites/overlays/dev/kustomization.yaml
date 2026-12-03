@@ -14,9 +14,9 @@ images:
   newTag: 49e4ecc
 - name: ghcr.io/shahhunain/campusbites-frontend
   newTag: 49e4ecc
-# Change this number in Git to scale the backend (demo scenario)
+# Change this number in Git to scale the backend (demo scenario 4)
 replicas:
-- count: 3
+- count: 1
   name: backend
 configMapGenerator:
 - literals:
@@ -35,3 +35,5 @@ patches:
   target:
     kind: Ingress
     name: campusbites
+# Dev is for quick testing: smaller resource requests so it leaves room for prod and monitoring
+- path: resources-dev.yaml

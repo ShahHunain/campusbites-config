@@ -37,7 +37,24 @@ for ns in campusbites-dev campusbites-prod; do
   kubectl -n "$ns" logs job/campusbites-migrate --tail=4 2>&1 | head -6
 done
 
-section "4. Web checks from the server"
+section "4. Monitoring (Prometheus + Grafana)"
+if kubectl get namespace monitoring > /dev/null 2>&1; then
+  kubectl -n monitoring get pods -o custom-columns=POD:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[*].ready 2>&1
+  GHOST=$(kubectl -n monitoring get ingress grafana -o jsonpath='{.spec.rules[0].host}' 2>/dev/null)
+  [ -n "$GHOST" ] && echo "Grafana: http://$GHOST   (user admin; password: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
+  kubectl -n monitoring get secret grafana-admin > /dev/null 2>&1 || ADVICE+=("monitoring: the grafana-admin secret is missing. In Argo CD open 'monitoring' and click SYNC: its first step creates the secret.")
+else
+  echo "Not installed yet (the 'monitoring' Argo CD application creates it)."
+fi
+
+section "5. Pod security labels (enforce should be 'restricted')"
+kubectl get namespace campusbites-dev campusbites-prod -L pod-security.kubernetes.io/enforce 2>&1
+for ns in campusbites-dev campusbites-prod; do
+  L=$(kubectl get namespace "$ns" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' 2>/dev/null)
+  [ "$L" = "restricted" ] || ADVICE+=("$ns has no 'restricted' pod security label. Add it once with: kubectl label namespace $ns pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted --overwrite")
+done
+
+section "6. Web checks from the server"
 for pair in "campusbites-dev:dev" "campusbites-prod:prod"; do
   ns=${pair%%:*}
   HOST=$(kubectl -n "$ns" get ingress campusbites -o jsonpath='{.spec.rules[0].host}' 2>/dev/null)
@@ -47,8 +64,8 @@ for pair in "campusbites-dev:dev" "campusbites-prod:prod"; do
   [ "$CODE" = "200" ] && curl -s -m 8 -H "Host: $HOST" http://localhost/api/info && echo
 done
 
-section "5. Stuck sync check"
-for app in campusbites-dev campusbites-prod; do
+section "7. Stuck sync check"
+for app in campusbites-dev campusbites-prod monitoring; do
   PHASE=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.operationState.phase}' 2>/dev/null)
   STARTED=$(kubectl -n argocd get application "$app" -o jsonpath='{.status.operationState.startedAt}' 2>/dev/null)
   if [ "$PHASE" = "Running" ] && [ -n "$STARTED" ]; then
