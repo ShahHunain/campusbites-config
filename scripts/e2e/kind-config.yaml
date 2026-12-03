@@ -1,0 +1,10 @@
+# One-node kind cluster for the end-to-end test. Port 80 of the runner goes to Traefik (NodePort 30080),
+# so http://dev.127.0.0.1.sslip.io reaches the app exactly as http://dev.<server-ip>.sslip.io does on AWS.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 80
+        protocol: TCP

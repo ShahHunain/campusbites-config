@@ -38,3 +38,5 @@ patches:
   target:
     kind: Ingress
     name: campusbites
+# Prod gets more headroom per backend pod and a larger namespace budget (room for 4 backend pods from the autoscaler)
+- path: resources-prod.yaml

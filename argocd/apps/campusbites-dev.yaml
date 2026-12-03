@@ -3,10 +3,17 @@ kind: Application
 metadata:
   name: campusbites-dev
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: campusbites
+  info:
+    - name: Website
+      value: http://dev.13.239.160.62.sslip.io
+    - name: Changes come from
+      value: CI writes the image tag after every green build on main
   source:
     repoURL: https://github.com/ShahHunain/campusbites-config.git
     targetRevision: main
@@ -14,10 +21,13 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: campusbites-dev
+  revisionHistoryLimit: 10
   syncPolicy:
     automated:
       prune: true      # delete things that were removed from Git
       selfHeal: true   # undo manual changes made directly in the cluster
+    syncOptions:
+      - PruneLast=true # remove old objects only after the new ones are healthy
     retry:
       limit: 5
       backoff:

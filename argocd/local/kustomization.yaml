@@ -1,0 +1,11 @@
+# Applications for a LOCAL kind cluster (created by campusbites-infra/local-kind with Terraform).
+# They are the same as argocd/apps (the AWS cluster) except for the web addresses: *.127.0.0.1.sslip.io
+# points back to your own computer. The local root application builds this folder with Kustomize, so it can
+# point every Application at another branch or commit (used by the end-to-end test of pull requests).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - projects.yaml
+  - campusbites-dev.yaml
+  - campusbites-prod.yaml
+  - monitoring.yaml

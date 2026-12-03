@@ -1,0 +1,19 @@
+# Grafana is published through the same ingress controller as the app. Grafana asks for a login.
+# Prometheus itself has no login, so it is NOT published: use  kubectl -n monitoring port-forward svc/monitoring-prometheus 9090
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: grafana.13.239.160.62.sslip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: monitoring-grafana
+                port:
+                  number: 80

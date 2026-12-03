@@ -3,10 +3,17 @@ kind: Application
 metadata:
   name: campusbites-prod
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: campusbites
+  info:
+    - name: Website
+      value: http://app.13.239.160.62.sslip.io
+    - name: Changes come from
+      value: Reviewed pull requests only (Promote dev to prod workflow)
   source:
     repoURL: https://github.com/ShahHunain/campusbites-config.git
     targetRevision: main
@@ -14,22 +21,29 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: campusbites-prod
+  revisionHistoryLimit: 10
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
       - RespectIgnoreDifferences=true
+      - PruneLast=true
     retry:
       limit: 5
       backoff:
         duration: 10s
         factor: 2
         maxDuration: 3m
-  # The autoscaler owns the replica count, so Argo CD must not fight it
+  # The autoscalers own the replica counts, so Argo CD must not fight them
   ignoreDifferences:
     - group: apps
       kind: Deployment
       name: backend
+      jsonPointers:
+        - /spec/replicas
+    - group: apps
+      kind: Deployment
+      name: frontend
       jsonPointers:
         - /spec/replicas

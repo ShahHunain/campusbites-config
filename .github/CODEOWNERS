@@ -1,0 +1,6 @@
+# Who must review changes. With branch protection "Require review from Code Owners" turned on for main,
+# a production change cannot be merged until one of these people approves the pull request.
+# Add your teammates' GitHub usernames next to the owner, for example: @ShahHunain @teammate1 @teammate2
+/apps/campusbites/overlays/prod/  @ShahHunain
+/argocd/                          @ShahHunain
+/platform/                        @ShahHunain

@@ -1,0 +1,143 @@
+# LOCAL kind cluster copy of argocd/apps (see argocd/local/kustomization.yaml). Only the web addresses differ.
+# Monitoring: Prometheus + Grafana (kube-prometheus-stack Helm chart) plus our own dashboards, scrape targets
+# and alert rules from platform/monitoring. Two sources, one Application, synced by Argo CD like everything else.
+#
+# Sized for a small single-node cluster: no Alertmanager, 3 days of metrics in memory-backed storage,
+# no scraping of control-plane parts that k3s and kind run embedded.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  info:
+    - name: Grafana
+      value: http://grafana.127.0.0.1.sslip.io
+    - name: Grafana password
+      value: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 94.3.1
+      helm:
+        releaseName: monitoring
+        valuesObject:
+          fullnameOverride: monitoring
+          cleanPrometheusOperatorObjectNames: true
+          defaultRules:
+            create: true
+            rules:
+              etcd: false
+              kubeControllerManager: false
+              kubeProxy: false
+              kubeSchedulerAlerting: false
+              kubeSchedulerRecording: false
+              windows: false
+          alertmanager:
+            enabled: false
+          kubeEtcd:
+            enabled: false
+          kubeControllerManager:
+            enabled: false
+          kubeScheduler:
+            enabled: false
+          kubeProxy:
+            enabled: false
+          prometheusOperator:
+            admissionWebhooks:
+              enabled: false
+            tls:
+              enabled: false
+            resources:
+              requests: { cpu: 20m, memory: 48Mi }
+              limits: { cpu: 200m, memory: 160Mi }
+          prometheus:
+            prometheusSpec:
+              retention: 3d
+              retentionSize: 1GB
+              scrapeInterval: 30s
+              evaluationInterval: 30s
+              # Pick up every ServiceMonitor / PodMonitor / PrometheusRule, not only the ones labelled for this release
+              serviceMonitorSelectorNilUsesHelmValues: false
+              podMonitorSelectorNilUsesHelmValues: false
+              ruleSelectorNilUsesHelmValues: false
+              probeSelectorNilUsesHelmValues: false
+              resources:
+                requests: { cpu: 100m, memory: 384Mi }
+                limits: { cpu: "1", memory: 1Gi }
+          kube-state-metrics:
+            resources:
+              requests: { cpu: 10m, memory: 32Mi }
+              limits: { cpu: 100m, memory: 96Mi }
+          prometheus-node-exporter:
+            resources:
+              requests: { cpu: 10m, memory: 24Mi }
+              limits: { cpu: 100m, memory: 64Mi }
+          grafana:
+            # The admin password is generated inside the cluster on first sync (see platform/monitoring/grafana-admin-secret.yaml)
+            admin:
+              existingSecret: grafana-admin
+              userKey: admin-user
+              passwordKey: admin-password
+            defaultDashboardsTimezone: browser
+            persistence:
+              enabled: false
+            resources:
+              requests: { cpu: 50m, memory: 128Mi }
+              limits: { cpu: 500m, memory: 384Mi }
+            grafana.ini:
+              analytics:
+                check_for_updates: false
+                check_for_plugin_updates: false
+                reporting_enabled: false
+              users:
+                allow_sign_up: false
+              auth.anonymous:
+                enabled: false
+              security:
+                disable_gravatar: true
+            sidecar:
+              resources:
+                requests: { cpu: 10m, memory: 48Mi }
+                limits: { cpu: 100m, memory: 128Mi }
+              dashboards:
+                enabled: true
+                label: grafana_dashboard
+                labelValue: "1"
+                folderAnnotation: grafana_folder
+                provider:
+                  foldersFromFilesStructure: true
+    - repoURL: https://github.com/ShahHunain/campusbites-config.git
+      targetRevision: main
+      path: platform/monitoring
+      kustomize:
+        patches:
+          - target:
+              kind: Ingress
+              name: grafana
+            patch: |-
+              - op: replace
+                path: /spec/rules/0/host
+                value: grafana.127.0.0.1.sslip.io
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true                    # the Prometheus CRDs are too large for client-side apply
+      - SkipDryRunOnMissingResource=true        # our ServiceMonitors arrive in the same sync as their CRDs
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

@@ -1,4 +1,5 @@
-# Adds pods automatically when the backend is busy (needs the metrics-server that k3s ships with)
+# Adds pods automatically when the app is busy. Needs metrics-server (shipped with k3s; installed by the local kind setup).
+# Git defines the limits (min/max); Kubernetes decides the actual count inside them.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -20,6 +21,30 @@ spec:
         target:
           type: Utilization
           averageUtilization: 60
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: frontend
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: frontend
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
   behavior:
     scaleDown:
       stabilizationWindowSeconds: 60

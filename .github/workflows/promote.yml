@@ -1,47 +1,83 @@
 name: Promote dev to prod
 
-# Run manually from the Actions tab. It opens a pull request that copies the image tags
-# currently running in dev into prod. Reviewing and merging that pull request is the release.
+# Run manually from the Actions tab. It opens a pull request that copies the image tags currently running in dev
+# (or the tag you type) into prod. Reviewing and merging that pull request is the release; Argo CD does the rest.
+# The pull request is opened by github-actions[bot], so a code owner can approve it.
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to release (7-character commit SHA). Leave empty to release what dev runs now."
+        required: false
+        default: ""
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write # to start the checks on the new branch (pull requests opened by the bot do not start them)
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
 
 jobs:
   promote:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Install kustomize
         run: |
           curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz | tar xz
           sudo mv kustomize /usr/local/bin/
-      - name: Copy the dev image tags into prod
+      - name: Decide which tag to release
         id: tags
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
-          DEV=apps/campusbites/overlays/dev/kustomization.yaml
-          BACKEND_TAG=$(grep -A1 'campusbites-backend' "$DEV" | grep newTag | awk '{print $2}')
-          FRONTEND_TAG=$(grep -A1 'campusbites-frontend' "$DEV" | grep newTag | awk '{print $2}')
-          echo "Dev runs backend=$BACKEND_TAG frontend=$FRONTEND_TAG"
-          cd apps/campusbites/overlays/prod
-          kustomize edit set image "ghcr.io/${OWNER}/campusbites-backend:${BACKEND_TAG}"
-          kustomize edit set image "ghcr.io/${OWNER}/campusbites-frontend:${FRONTEND_TAG}"
-          echo "tag=${BACKEND_TAG}" >> "$GITHUB_OUTPUT"
-      - name: Open the pull request
+          current() { kustomize build "apps/campusbites/overlays/$1" | sed -n "s|.*image: ghcr.io/${OWNER}/campusbites-backend:||p" | head -1; }
+          DEV_TAG=$(current dev); PROD_TAG=$(current prod)
+          TAG="${INPUT_TAG:-$DEV_TAG}"
+          echo "$TAG" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "'$TAG' is not a commit SHA tag"; exit 1; }
+          echo "Dev runs $DEV_TAG, prod runs $PROD_TAG, releasing $TAG"
+          { echo "owner=$OWNER"; echo "tag=$TAG"; echo "prod=$PROD_TAG"; } >> "$GITHUB_OUTPUT"
+      - name: The images exist in the registry (built and scanned by CI)
+        run: |
+          for img in backend frontend; do
+            docker buildx imagetools inspect "ghcr.io/${{ steps.tags.outputs.owner }}/campusbites-${img}:${{ steps.tags.outputs.tag }}" > /dev/null
+            echo "ok: campusbites-${img}:${{ steps.tags.outputs.tag }}"
+          done
+      - name: Point prod at the release
+        working-directory: apps/campusbites/overlays/prod
+        run: |
+          kustomize edit set image "ghcr.io/${{ steps.tags.outputs.owner }}/campusbites-backend:${{ steps.tags.outputs.tag }}"
+          kustomize edit set image "ghcr.io/${{ steps.tags.outputs.owner }}/campusbites-frontend:${{ steps.tags.outputs.tag }}"
+          kustomize build . > /dev/null
+      - name: Open the pull request and start its checks
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tags.outputs.tag }}
+          PROD: ${{ steps.tags.outputs.prod }}
         run: |
-          if git diff --quiet; then echo "Prod already matches dev, nothing to promote"; exit 0; fi
+          if git diff --quiet; then echo "Prod already runs ${TAG}: nothing to promote"; exit 0; fi
           BRANCH="promote-${TAG}-${GITHUB_RUN_NUMBER}"
           git config user.name "campusbites-ci"
           git config user.email "ci@campusbites.local"
           git checkout -b "$BRANCH"
           git commit -am "Promote ${TAG} to prod"
           git push -u origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" \
-            --title "Promote ${TAG} to prod" \
-            --body "Copies the image tags currently running in dev into prod. Review, then merge to deploy."
+          APP="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY_OWNER}/campusbites-app"
+          BODY=$(printf '%s\n' \
+            "Releases **${TAG}** to production (prod runs **${PROD}** now)." "" \
+            "- Code changes in this release: ${APP}/compare/${PROD}...${TAG}" \
+            "- The images were tested, scanned and pushed by CI, and run in dev." \
+            "- Checks on this pull request: manifest validation and the end-to-end test on a throwaway cluster." \
+            "- Merging deploys to prod: Argo CD syncs \`campusbites-prod\`. To roll back later, revert this pull request." "" \
+            "Opened by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")
+          URL=$(gh pr create --base main --head "$BRANCH" --title "Promote ${TAG} to prod" --body "$BODY")
+          # A pull request opened with the workflow token does not start other workflows; start them on the branch.
+          # Their results appear as checks on the pull request.
+          gh workflow run validate.yml --ref "$BRANCH"
+          gh workflow run gitops-e2e.yml --ref "$BRANCH"
+          echo "Pull request: $URL (checks started)" | tee -a "$GITHUB_STEP_SUMMARY"

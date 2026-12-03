@@ -1,0 +1,66 @@
+# Alert rules for CampusBites. They show up in Prometheus (Alerts page) and in Grafana (Alerting, alert rules).
+# There is no Alertmanager in this small setup, so alerts are not sent anywhere; that would be the next step.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: campusbites
+spec:
+  groups:
+    - name: campusbites.availability
+      rules:
+        - alert: CampusBitesBackendDown
+          expr: sum by (namespace) (kube_deployment_status_replicas_available{namespace=~"campusbites-.*", deployment="backend"}) < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No backend pod is ready in {{ $labels.namespace }}"
+            description: "The API cannot serve requests. Check the pods and the last Argo CD sync."
+        - alert: CampusBitesDatabaseDown
+          expr: min by (namespace) (pg_up{namespace=~"campusbites-.*"}) == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "PostgreSQL is not answering in {{ $labels.namespace }}"
+        - alert: CampusBitesPodRestarting
+          expr: sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~"campusbites-.*"}[15m])) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.pod }} restarted more than 3 times in 15 minutes"
+    - name: campusbites.traffic
+      rules:
+        - alert: CampusBitesHighErrorRate
+          expr: |
+            sum by (namespace) (rate(http_request_duration_seconds_count{namespace=~"campusbites-.*", status_code=~"5.."}[5m]))
+              / clamp_min(sum by (namespace) (rate(http_request_duration_seconds_count{namespace=~"campusbites-.*"}[5m])), 0.001) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "More than 5% of API requests fail with a server error in {{ $labels.namespace }}"
+        - alert: CampusBitesSlowResponses
+          expr: histogram_quantile(0.95, sum by (namespace, le) (rate(http_request_duration_seconds_bucket{namespace=~"campusbites-.*"}[5m]))) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "95% of API requests take longer than 1 second in {{ $labels.namespace }}"
+    - name: campusbites.gitops
+      rules:
+        - alert: ArgoCDApplicationOutOfSync
+          expr: argocd_app_info{sync_status!="Synced"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.name }} has not matched Git for 10 minutes"
+            description: "Automatic sync should fix drift within a minute; a long OutOfSync means a sync keeps failing."
+        - alert: ArgoCDApplicationUnhealthy
+          expr: argocd_app_info{health_status!~"Healthy|Progressing"} == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.name }} is {{ $labels.health_status }}"

@@ -1,0 +1,46 @@
+# LOCAL kind cluster copy of argocd/apps (see argocd/local/kustomization.yaml). Only the web addresses differ.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: campusbites-dev
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: campusbites
+  info:
+    - name: Website
+      value: http://dev.127.0.0.1.sslip.io
+    - name: Changes come from
+      value: CI writes the image tag after every green build on main
+  source:
+    repoURL: https://github.com/ShahHunain/campusbites-config.git
+    targetRevision: main
+    path: apps/campusbites/overlays/dev
+    kustomize:
+      patches:
+        - target:
+            kind: Ingress
+            name: campusbites
+          patch: |-
+            - op: replace
+              path: /spec/rules/0/host
+              value: dev.127.0.0.1.sslip.io
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: campusbites-dev
+  revisionHistoryLimit: 10
+  syncPolicy:
+    automated:
+      prune: true      # delete things that were removed from Git
+      selfHeal: true   # undo manual changes made directly in the cluster
+    syncOptions:
+      - PruneLast=true # remove old objects only after the new ones are healthy
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

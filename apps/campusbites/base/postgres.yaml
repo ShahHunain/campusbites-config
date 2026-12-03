@@ -1,8 +1,12 @@
-# Wave 0: the database comes up first
+# Wave 0: the database comes up first.
+# PostgreSQL is only reachable inside the cluster (ClusterIP service, no ingress) and only from the pods
+# listed in networkpolicy.yaml.
 apiVersion: v1
 kind: Service
 metadata:
   name: postgres
+  labels:
+    app: postgres
   annotations:
     argocd.argoproj.io/sync-wave: "0"
 spec:
@@ -32,9 +36,19 @@ spec:
     spec:
       terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
+      # Run as the image's own "postgres" user (uid 70 in the Alpine image) instead of starting as root.
+      # The data directory is already owned by uid 70, so existing databases keep working.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          image: postgres:16.16-alpine3.24   # pinned: a database must never change version by surprise
           ports:
             - name: postgres
               containerPort: 5432
@@ -50,17 +64,24 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-U", "campusbites", "-d", "campusbites"]
+            periodSeconds: 5
+            failureThreshold: 36   # up to 3 minutes for the first start (initdb) or crash recovery
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", "campusbites", "-d", "campusbites"]
-            initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
             exec:
               command: ["pg_isready", "-U", "campusbites", "-d", "campusbites"]
-            initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           resources:
             requests:
               cpu: 100m
