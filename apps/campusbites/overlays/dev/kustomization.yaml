@@ -11,9 +11,9 @@ labels:
 # CI updates these tags automatically after every successful build on main
 images:
 - name: ghcr.io/shahhunain/campusbites-backend
-  newTag: 7aacac5
+  newTag: "6882733"
 - name: ghcr.io/shahhunain/campusbites-frontend
-  newTag: 7aacac5
+  newTag: "6882733"
 # Change this number in Git to scale the backend (demo scenario 4)
 replicas:
 - count: 1
