@@ -13,9 +13,9 @@ labels:
 # Prod only changes through a reviewed pull request that edits these tags
 images:
 - name: ghcr.io/shahhunain/campusbites-backend
-  newTag: 9b9aed1
+  newTag: 7aacac5
 - name: ghcr.io/shahhunain/campusbites-frontend
-  newTag: 9b9aed1
+  newTag: 7aacac5
 replicas:
 - count: 2
   name: backend
