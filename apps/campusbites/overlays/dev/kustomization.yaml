@@ -16,7 +16,7 @@ images:
   newTag: 7aacac5
 # Change this number in Git to scale the backend (demo scenario 4)
 replicas:
-- count: 1
+- count: 3
   name: backend
 configMapGenerator:
 - literals:
